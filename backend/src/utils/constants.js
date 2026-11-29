@@ -19,9 +19,13 @@ export const SETTLER_CELO_CRITICAL = 0.1;
 export const SETTLER_BASE_WARNING = 0.002;
 export const SETTLER_BASE_CRITICAL = 0.0005;
 
-/** REGISTRY wallet on Celo: native CELO */
-export const REGISTRY_CELO_WARNING = 0.5;
-export const REGISTRY_CELO_CRITICAL = 0.1;
+/**
+ * REGISTRY wallet on Celo: native CELO. It pays gas for every credential
+ * (about 0.026 CELO each), so the warning is one busy day of issuance
+ * (~1,300 credentials) and critical is a few hundred.
+ */
+export const REGISTRY_CELO_WARNING = 35;
+export const REGISTRY_CELO_CRITICAL = 10;
 
 /** Status report every N cron cycles (144 × 5 min = 12 hours) */
 export const STATUS_REPORT_INTERVAL = 144;
