@@ -34,7 +34,7 @@ import { createAppRouter } from "./routes/app.js";
 import { createQuotesRouter } from "./routes/quotes.js";
 import { addMember, ensurePanelKey } from "./services/accounts.js";
 import { handleStripeWebhook, syncVoultiInvoice, verifyVoultiSignature } from "./services/payments.js";
-import { applySendgridEvents, verifySendgridSignature } from "./services/holderNotify.js";
+import { applySendgridEvents, forwardSendgridEvents, verifySendgridSignature } from "./services/holderNotify.js";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { sendError, classifyError } from "./utils/errors.js";
@@ -136,6 +136,12 @@ export function createApp(options = {}) {
     } catch {
       return res.status(400).json({ error: "Invalid JSON" });
     }
+    // The single Event Webhook of the shared SendGrid account: other products
+    // (peewah.co's certificates) get the same signed batch. Not awaited.
+    void forwardSendgridEvents(raw, {
+      signature: req.get("x-twilio-email-event-webhook-signature"),
+      timestamp: req.get("x-twilio-email-event-webhook-timestamp"),
+    }, events);
     try {
       return res.json(await applySendgridEvents(events));
     } catch (err) {

@@ -62,6 +62,46 @@ export function verifySendgridSignature(rawBody, signature, timestamp, publicKey
 }
 
 /**
+ * Pass a verified Event Webhook batch on to other products that share the
+ * SendGrid account (SENDGRID_EVENTS_FORWARD_URLS, comma-separated).
+ *
+ * Why: the plan allows only two Event Webhooks. This one is the single entry
+ * point for the shared account, and the other slot is free for another product.
+ *
+ * The batch goes byte for byte with SendGrid's own signature headers, so the
+ * receiver verifies it exactly as if SendGrid had called it: it must hold THIS
+ * webhook's public key. Each receiver keeps only events with its own custom
+ * arg, as this one does. Only batches with at least one event that isn't ours
+ * travel. Never throws, and HashProof's own answer to SendGrid doesn't wait
+ * for it: a receiver that is down must not make SendGrid retry our events.
+ * @returns {Promise<Array<{ url: string, ok: boolean, status?: number, error?: string }>>}
+ */
+export async function forwardSendgridEvents(rawBody, headers, events, urls = process.env.SENDGRID_EVENTS_FORWARD_URLS, fetchImpl = fetch) {
+  const destinos = String(urls ?? "").split(",").map((u) => u.trim()).filter((u) => /^https:\/\//.test(u));
+  if (!destinos.length) return [];
+  if (!(Array.isArray(events) && events.some((ev) => !ev?.hashproof_credential_id))) return [];
+  return Promise.all(destinos.map(async (url) => {
+    try {
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-twilio-email-event-webhook-signature": headers.signature ?? "",
+          "x-twilio-email-event-webhook-timestamp": headers.timestamp ?? "",
+        },
+        body: rawBody,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) console.error("[sendgrid/forward]", url, res.status);
+      return { url, ok: res.ok, status: res.status };
+    } catch (err) {
+      console.error("[sendgrid/forward]", url, err.message);
+      return { url, ok: false, error: err.message };
+    }
+  }));
+}
+
+/**
  * Apply a batch of SendGrid events. Events without our custom arg (sign-in
  * emails sent through Supabase's SMTP, anything else on the account) are
  * ignored.

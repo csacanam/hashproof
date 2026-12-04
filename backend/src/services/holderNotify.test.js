@@ -33,7 +33,7 @@ vi.mock("./issueCredential.js", () => ({
   normalizeHolderEmail: (v) => (typeof v === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) ? v.trim().toLowerCase() : null),
 }));
 
-const { applySendgridEvents, recordSend, resendCredentialEmail, verifySendgridSignature } = await import("./holderNotify.js");
+const { applySendgridEvents, forwardSendgridEvents, recordSend, resendCredentialEmail, verifySendgridSignature } = await import("./holderNotify.js");
 
 const ORG = { id: "org-1", display_name: "Acme" };
 const CRED = "11111111-1111-4111-8111-111111111111";
@@ -147,5 +147,36 @@ describe("resend", () => {
     sendCredentialEmail.mockResolvedValue({ ok: false, messageId: null, error: "SendGrid 401" });
     await expect(resendCredentialEmail(args())).rejects.toMatchObject({ code: "email_failed" });
     expect(contacts[CRED].notify_status).toBe("failed");
+  });
+});
+
+describe("forwarding to other products on the shared account", () => {
+  const raw = '[{"event":"delivered","pedido_id":"p1","indice":"0"}]';
+  const headers = { signature: "SIG", timestamp: "123" };
+  const ok = () => vi.fn(async () => ({ ok: true, status: 200 }));
+
+  it("sends the batch byte for byte with SendGrid's signature headers", async () => {
+    const f = ok();
+    const r = await forwardSendgridEvents(raw, headers, JSON.parse(raw), "https://peewah.co/api/certificados/webhook-sendgrid", f);
+    expect(r).toEqual([{ url: "https://peewah.co/api/certificados/webhook-sendgrid", ok: true, status: 200 }]);
+    const [url, init] = f.mock.calls[0];
+    expect(url).toBe("https://peewah.co/api/certificados/webhook-sendgrid");
+    expect(init.body).toBe(raw);
+    expect(init.headers["x-twilio-email-event-webhook-signature"]).toBe("SIG");
+    expect(init.headers["x-twilio-email-event-webhook-timestamp"]).toBe("123");
+  });
+
+  it("skips batches that are only HashProof's, and does nothing without a URL", async () => {
+    const f = ok();
+    expect(await forwardSendgridEvents("[]", headers, [{ event: "delivered", hashproof_credential_id: "c1" }], "https://a.example", f)).toEqual([]);
+    expect(await forwardSendgridEvents(raw, headers, JSON.parse(raw), "", f)).toEqual([]);
+    expect(await forwardSendgridEvents(raw, headers, JSON.parse(raw), "http://insecure.example", f)).toEqual([]);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("never throws when a receiver is down", async () => {
+    const f = vi.fn(async () => { throw new Error("ECONNREFUSED"); });
+    const r = await forwardSendgridEvents(raw, headers, JSON.parse(raw), "https://a.example,https://b.example", f);
+    expect(r.map((x) => x.ok)).toEqual([false, false]);
   });
 });
